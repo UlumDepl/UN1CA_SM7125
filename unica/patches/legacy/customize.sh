@@ -463,6 +463,9 @@ fi
 # - Replace COLOR_FormatYUV420Flexible with COLOR_FormatSurface/OMX_COLOR_FormatAndroidOpaque
 #   (https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r2/media/libstagefright/omx/OMXNodeInstance.cpp#1687)
 # - Disable ACodec HEVC limitation for RECORDING_MODE_HDR10_PLUS/RECORDING_MODE_PRO_HDR10_PLUS
+# S901EXXSEGZK5 / S901E: patch android::ACodec::setupVideoEncoder
+# (OMXNodeInstance.cpp). The OLD/NEW pairs below are preserved; NEW is also
+# accepted as already-patched so rebuilt/device images do not ABORT.
 # Apply the first matching libstagefright byte pattern for one ABI.
 patch_libstagefright()
 {

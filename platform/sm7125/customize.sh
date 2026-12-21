@@ -5,6 +5,10 @@
 # Platform-wide runtime fixes for Snapdragon 725G (sm7125) devices.
 # Sourced by scripts/make_rom.sh after firmware extraction and patch application.
 
+: "${WORK_DIR:?WORK_DIR is not set}"
+: "${FW_DIR:?FW_DIR is not set}"
+: "${SOURCE_FIRMWARE:?SOURCE_FIRMWARE is not set}"
+
 # Persist foreground-boost cgroup.procs permissions in init.target.rc so the
 # foreground-boost cpuset can be managed by system without a boot-time race.
 SET_FOREGROUND_BOOST_PERMS()

@@ -133,6 +133,11 @@ jobs:
             printf '%s' "$KEY_PEM" | tr -d '[:space:]' | base64 -d > security/unica_platform.x509.pem
           fi
 
+          # apktool selects ${CERT_PREFIX}_platform where CERT_PREFIX is aosp
+          # for non-official builds; keep the new key available at both paths.
+          cp security/unica_platform.pk8 security/aosp_platform.pk8
+          cp security/unica_platform.x509.pem security/aosp_platform.x509.pem
+
       - name: Set up JDK 17
         uses: actions/setup-java@v6
         with:
