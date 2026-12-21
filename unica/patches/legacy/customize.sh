@@ -468,7 +468,7 @@ patch_libstagefright()
 {
     local FILE="$1"
     shift
-    local HEX OLD NEW
+    local HEX OLD NEW FOUND=0
     HEX="$(xxd -p -c 0 "$FILE")" || return 1
     while [ "$#" -ge 2 ]; do
         OLD="$1"
@@ -476,10 +476,12 @@ patch_libstagefright()
         shift 2
         if grep -qi -- "$OLD" <<< "$HEX"; then
             HEX_PATCH "$FILE" "$OLD" "$NEW"
-            return 0
+            FOUND=1
+        elif grep -qi -- "$NEW" <<< "$HEX"; then
+            FOUND=1
         fi
     done
-    return 1
+    [ "$FOUND" -eq 1 ]
 }
 
 if [ "$TARGET_PLATFORM_SDK_VERSION" -lt "35" ]; then

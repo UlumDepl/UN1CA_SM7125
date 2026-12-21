@@ -43,9 +43,6 @@ jobs:
       matrix: ${{ steps.generate-matrix.outputs.matrix }}
 
     steps:
-      - name: Checkout repo
-        uses: actions/checkout@v7
-
       - name: Generate CI matrix
         id: generate-matrix
         run: |
@@ -60,7 +57,8 @@ jobs:
               matrix='["a72q"]'
               ;;
           esac
-          echo "$matrix" >> "$GITHUB_OUTPUT"
+          printf 'matrix=%s\n' "$matrix"
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build
