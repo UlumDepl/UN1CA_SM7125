@@ -160,6 +160,12 @@ if $BUILD_ROM; then
         LOG_STEP_OUT
     fi
 
+    if [ -f "$SRC_DIR/platform/$TARGET_PLATFORM/customize.sh" ]; then
+        LOG_STEP_IN true "Applying platform runtime customize"
+        . "$SRC_DIR/platform/$TARGET_PLATFORM/customize.sh" || exit 1
+        LOG_STEP_OUT
+    fi
+
     BUILD_APKS
 
     echo -n "$(GET_WORK_DIR_HASH)" > "$WORK_DIR/.completed"
