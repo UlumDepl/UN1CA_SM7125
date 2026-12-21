@@ -108,6 +108,8 @@ jobs:
             || DEBIAN_FRONTEND=noninteractive sudo apt-get install -yq linux-modules-extra-azure \
             || true
           sudo modprobe erofs f2fs || true
+          git config --global user.name "UlumDepl"
+          git config --global user.email "ultimatecoding2@gmail.com"
 
           git submodule sync --recursive
           git submodule update --init --recursive
