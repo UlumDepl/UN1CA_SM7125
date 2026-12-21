@@ -463,6 +463,25 @@ fi
 # - Replace COLOR_FormatYUV420Flexible with COLOR_FormatSurface/OMX_COLOR_FormatAndroidOpaque
 #   (https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r2/media/libstagefright/omx/OMXNodeInstance.cpp#1687)
 # - Disable ACodec HEVC limitation for RECORDING_MODE_HDR10_PLUS/RECORDING_MODE_PRO_HDR10_PLUS
+# Apply the first matching libstagefright byte pattern for one ABI.
+patch_libstagefright()
+{
+    local FILE="$1"
+    shift
+    local HEX OLD NEW
+    HEX="$(xxd -p -c 0 "$FILE")" || return 1
+    while [ "$#" -ge 2 ]; do
+        OLD="$1"
+        NEW="$2"
+        shift 2
+        if grep -qi -- "$OLD" <<< "$HEX"; then
+            HEX_PATCH "$FILE" "$OLD" "$NEW"
+            return 0
+        fi
+    done
+    return 1
+}
+
 if [ "$TARGET_PLATFORM_SDK_VERSION" -lt "35" ]; then
     if ! find "$WORK_DIR/vendor/etc" -maxdepth 1 -type f -name "media_codecs*.xml" ! -name "*performance*" -exec cat {} + | \
             grep -q -P -z '<MediaCodec\s[^>]*name="c2\.(?!android\.|sec\.)[^"]*"(?:(?!</?MediaCodec[\s>])[\s\S])*?="video/'; then
@@ -477,23 +496,26 @@ if [ "$TARGET_PLATFORM_SDK_VERSION" -lt "35" ]; then
             'configCodec(Lcom/samsung/android/sum/core/message/Message;)V' \
             'const v4, 0x7f420888' \
             'const v4, 0x7f000789'
-        if xxd -p -c 0 "$WORK_DIR/system/system/lib/libstagefright.so" | grep -q "ceec002848d1724c0620"; then
-            HEX_PATCH "$WORK_DIR/system/system/lib/libstagefright.so" \
-                "ceec002848d1724c0620" "ceec002848e0724c0620"
-        elif xxd -p -c 0 "$WORK_DIR/system/system/lib/libstagefright.so" | grep -q "aaea002879d1264c0620"; then
-            HEX_PATCH "$WORK_DIR/system/system/lib/libstagefright.so" \
-                "aaea002879d1264c0620" "aaea002879e0264c0620"
-        else
+        LSF_32=0
+        if patch_libstagefright "$WORK_DIR/system/system/lib/libstagefright.so" \
+            "ceec002848d1724c0620" "ceec002848e0724c0620" \
+            "aaea002879d1264c0620" "aaea002879e0264c0620"; then
+            LSF_32=1
+        fi
+        LSF_64=0
+        if patch_libstagefright "$WORK_DIR/system/system/lib64/libstagefright.so" \
+            "70690594205100347a9a40f9" "706905941f2003d57a9a40f9" \
+            "864d0594604d00347a9a40f9" "864d05941f2003d57a9a40f9"; then
+            LSF_64=1
+        fi
+        if [ "$LSF_32" -eq 0 ] && [ "$LSF_64" -eq 0 ]; then
             ABORT "No known patch available for the supplied libstagefright.so"
         fi
-        if xxd -p -c 0 "$WORK_DIR/system/system/lib64/libstagefright.so" | grep -q "70690594205100347a9a40f9"; then
-            HEX_PATCH "$WORK_DIR/system/system/lib64/libstagefright.so" \
-                "70690594205100347a9a40f9" "706905941f2003d57a9a40f9"
-        elif xxd -p -c 0 "$WORK_DIR/system/system/lib64/libstagefright.so" | grep -q "864d0594604d00347a9a40f9"; then
-            HEX_PATCH "$WORK_DIR/system/system/lib64/libstagefright.so" \
-                "864d0594604d00347a9a40f9" "864d05941f2003d57a9a40f9"
-        else
-            ABORT "No known patch available for the supplied libstagefright.so"
+        if [ "$LSF_32" -eq 0 ]; then
+            LOGW "No known 32-bit libstagefright.so patch; skipping"
+        fi
+        if [ "$LSF_64" -eq 0 ]; then
+            LOGW "No known 64-bit libstagefright.so patch; skipping"
         fi
         if [ -f "$WORK_DIR/system/system/priv-app/GlobalPostProcMgr/GlobalPostProcMgr.apk" ]; then
             SMALI_PATCH "system" "system/priv-app/GlobalPostProcMgr/GlobalPostProcMgr.apk" \

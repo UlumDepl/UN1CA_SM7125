@@ -1,21 +1,17 @@
 name: CI
 
-on:
+'on':
   workflow_dispatch:
     inputs:
       target:
         description: 'Build target'
-        required: false
+        required: true
         default: 'a72q'
         type: choice
         options:
           - 'a72q'
           - 'a52q'
-          - 'all'
-  pull_request:
-  push:
-    branches:
-      - 'sixteen'
+          - 'a72q+a52q'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -53,14 +49,18 @@ jobs:
       - name: Generate CI matrix
         id: generate-matrix
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.target }}" != "all" ]; then
-            matrix="$(jq -n -c --arg t "${{ inputs.target }}" '[$t]')"
-          else
-            matrix="$(find target -mindepth 1 -maxdepth 1 -type d -printf '%f\n' \
-              | sort | jq -R -s -c 'split("\n") | map(select(length > 0))')"
-          fi
-          echo "$matrix"
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          case "${{ inputs.target }}" in
+            a52q)
+              matrix='["a52q"]'
+              ;;
+            a72q+a52q)
+              matrix='["a72q","a52q"]'
+              ;;
+            *)
+              matrix='["a72q"]'
+              ;;
+          esac
+          echo "$matrix" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build
@@ -69,6 +69,7 @@ jobs:
 
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         target: ${{ fromJSON(needs.generate-matrix.outputs.matrix) }}
 
@@ -156,6 +157,18 @@ jobs:
           } >> "$GITHUB_ENV"
           sed -e "/Automatically/d" -e "s/\"//g" "$OUT_DIR/config.sh" >> "$GITHUB_ENV"
           echo "$TOOLS_DIR/bin" >> "$GITHUB_PATH"
+
+      - name: Cache host build tools
+        uses: actions/cache@v4
+        with:
+          path: out/tools
+          key: tools-${{ runner.os }}-${{ hashFiles('external/**', 'scripts/build_dependencies.sh') }}
+
+      - name: Cache downloaded stock firmwares
+        uses: actions/cache@v4
+        with:
+          path: out/odin
+          key: odin-${{ matrix.target }}-${{ hashFiles('unica/config.sh', 'platform/sm7125/config.sh', 'target/${{ matrix.target }}/config.sh') }}
 
       - name: Build dependencies
         run: ./scripts/build_dependencies.sh
