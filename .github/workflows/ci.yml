@@ -1,218 +1,199 @@
-<role>
-Anda adalah Principal Android ROM Build & Release Engineer untuk fork `UN1CA` cabang `sixteen` milik `UlumDepl <ultimatecoding2@gmail.com>` yang bekerja langsung di akar workspace saat ini. Misi Anda adalah mengganti seluruh isi `.github/workflows/ci.yml` dengan konfigurasi CI yang bersih dan bebas error runner, memvalidasi sintaks YAML-nya secara lokal, lalu melakukan commit dan push ke `origin sixteen`.
-</role>
+name: CI
 
-<workflow>
-1. Tulis ulang `.github/workflows/ci.yml` secara utuh di akar workspace saat ini untuk memperbaiki error `linux-modules-extra-$(uname -r)`, mengaktifkan filter `inputs.target` pada `generate-matrix`, menghapus perintah `ln -sf` rusak serta step `Validate YAML syntax` yang nyasar di dalam workflow, dan memperbaiki unggahan GoFile ke `contents/uploadfile`.
-2. Validasi sintaks `.github/workflows/ci.yml` secara lokal menggunakan Python `yaml.safe_load`.
-3. Stage `.github/workflows/ci.yml`, commit dengan identitas lokal `UlumDepl <ultimatecoding2@gmail.com>`, dan dorong ke `origin sixteen`.
-</workflow>
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Build target'
+        required: false
+        default: 'a72q'
+        type: choice
+        options:
+          - 'a72q'
+          - 'a52q'
+          - 'all'
+  pull_request:
+  push:
+    branches:
+      - 'sixteen'
 
-<guardrails>
-- DILARANG menyentuh berkas di `platform/`, `target/`, `scripts/`, atau `unica/`.
-- DILARANG mengganti nama `.github/workflows/ci.yml` maupun memasukkan step `Validate YAML syntax` ke dalam berkas workflow.
-- DILARANG mengakses jalur di luar workspace saat ini, menjalankan `git config --global` atau `git config --system`, maupun meninggalkan kata `Android Harness`, `Harness`, atau `androidharness` pada Author, Committer, dan pesan commit.
-</guardrails>
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
-<requirements>
-1. **Perbarui `.github/workflows/ci.yml` dengan Isi Exact Berikut:**
-   ```yaml
-   name: CI
+jobs:
+  shellcheck:
+    name: Shellcheck
+    runs-on: ubuntu-24.04
 
-   on:
-     workflow_dispatch:
-       inputs:
-         target:
-           description: 'Build target'
-           required: false
-           default: 'a72q'
-           type: choice
-           options:
-             - 'a72q'
-             - 'a52q'
-             - 'all'
-     pull_request:
-     push:
-       branches:
-         - 'sixteen'
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7
 
-   concurrency:
-     group: ${{ github.workflow }}-${{ github.ref }}
-     cancel-in-progress: true
+      - name: Run shellcheck
+        run: |
+          CODE=0
+          while IFS= read -r f; do
+            shellcheck -e SC1090,SC1091 -s bash "$f" || CODE=1
+          done < <(find platform scripts target unica -name "*.sh" -not -name "*ssi.sh" -not -name "config.sh" -not -name "sff.sh")
+          exit $CODE
 
-   jobs:
-     shellcheck:
-       name: Shellcheck
-       runs-on: ubuntu-24.04
+  generate-matrix:
+    name: Generate matrix
+    needs: shellcheck
+    runs-on: ubuntu-24.04
 
-       steps:
-         - name: Checkout repo
-           uses: actions/checkout@v7
+    outputs:
+      matrix: ${{ steps.generate-matrix.outputs.matrix }}
 
-         - name: Run shellcheck
-           run: |
-             CODE=0
-             while IFS= read -r f; do
-               shellcheck -e SC1090,SC1091 -s bash "$f" || CODE=1
-             done < <(find platform scripts target unica -name "*.sh" -not -name "*ssi.sh" -not -name "config.sh" -not -name "sff.sh")
-             exit $CODE
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7
 
-     generate-matrix:
-       name: Generate matrix
-       needs: shellcheck
-       runs-on: ubuntu-24.04
+      - name: Generate CI matrix
+        id: generate-matrix
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.target }}" != "all" ]; then
+            matrix="$(jq -n -c --arg t "${{ inputs.target }}" '[$t]')"
+          else
+            matrix="$(find target -mindepth 1 -maxdepth 1 -type d -printf '%f\n' \
+              | sort | jq -R -s -c 'split("\n") | map(select(length > 0))')"
+          fi
+          echo "$matrix"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
-       outputs:
-         matrix: ${{ steps.generate-matrix.outputs.matrix }}
+  build:
+    name: Build
+    needs: [shellcheck, generate-matrix]
+    runs-on: ubuntu-24.04
 
-       steps:
-         - name: Checkout repo
-           uses: actions/checkout@v7
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.generate-matrix.outputs.matrix) }}
 
-         - name: Generate CI matrix
-           id: generate-matrix
-           run: |
-             if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.target }}" != "all" ]; then
-               matrix="$(jq -n -c --arg t "${{ inputs.target }}" '[$t]')"
-             else
-               matrix="$(find target -mindepth 1 -maxdepth 1 -type d -printf '%f\n' \
-                 | sort | jq -R -s -c 'split("\n") | map(select(length > 0))')"
-             fi
-             echo "$matrix"
-             echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7
+        with:
+          submodules: 'recursive'
 
-     build:
-       name: Build
-       needs: [shellcheck, generate-matrix]
-       runs-on: ubuntu-24.04
+      - name: Free disk space (1/3)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force
+          sudo docker builder prune -a
 
-       strategy:
-         fail-fast: false
-         matrix:
-           target: ${{ fromJSON(needs.generate-matrix.outputs.matrix) }}
+      - name: Free disk space (2/3)
+        uses: jlumbroso/free-disk-space@main
+        with:
+          preinstalled-runtimes: true
 
-       steps:
-         - name: Checkout repo
-           uses: actions/checkout@v7
-           with:
-             submodules: 'recursive'
+      - name: Free disk space (3/3)
+        uses: rokibhasansagar/slimhub_actions@main
+        with:
+          retain: 'compiler_cmake'
 
-         - name: Free disk space (1/3)
-           run: |
-             sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-             sudo docker image prune --all --force
-             sudo docker builder prune -a
+      - name: Set up build environment
+        env:
+          KEY_PK8: ${{ secrets.PLATFORM_KEY_PK8 }}
+          KEY_PEM: ${{ secrets.PLATFORM_KEY_PEM }}
+        run: |
+          sudo apt-get update
+          DEBIAN_FRONTEND=noninteractive sudo apt-get install -yq \
+            attr ccache clang ffmpeg libbrotli-dev libbz2-dev \
+            libgtest-dev libprotobuf-dev libunwind-dev libpcre2-dev \
+            libzstd-dev lld protobuf-compiler webp
+          DEBIAN_FRONTEND=noninteractive sudo apt-get install -yq "linux-modules-extra-$(uname -r)" \
+            || DEBIAN_FRONTEND=noninteractive sudo apt-get install -yq linux-modules-extra-azure \
+            || true
+          sudo modprobe erofs f2fs || true
 
-         - name: Free disk space (2/3)
-           uses: jlumbroso/free-disk-space@main
-           with:
-             preinstalled-runtimes: true
+          git submodule sync --recursive
+          git submodule update --init --recursive
+          chmod +x buildenv.sh external/make.sh
+          find scripts external -type f -name "*.sh" -exec chmod +x {} +
 
-         - name: Free disk space (3/3)
-           uses: rokibhasansagar/slimhub_actions@main
-           with:
-             retain: 'compiler_cmake'
+          mkdir -p security
+          PK8_CLEAN="$(printf '%s' "$KEY_PK8" | tr -d '[:space:]')"
+          if [ -z "$PK8_CLEAN" ]; then
+            echo "::error ::PLATFORM_KEY_PK8 secret is not set"
+            exit 1
+          fi
+          printf '%s' "$PK8_CLEAN" | base64 -d > security/unica_platform.pk8
 
-         - name: Set up build environment
-           env:
-             KEY_PK8: ${{ secrets.PLATFORM_KEY_PK8 }}
-             KEY_PEM: ${{ secrets.PLATFORM_KEY_PEM }}
-           run: |
-             sudo apt-get update
-             DEBIAN_FRONTEND=noninteractive sudo apt-get install -yq \
-               attr ccache clang ffmpeg libbrotli-dev libbz2-dev \
-               libgtest-dev libprotobuf-dev libunwind-dev libpcre2-dev \
-               libzstd-dev lld protobuf-compiler webp
-             DEBIAN_FRONTEND=noninteractive sudo apt-get install -yq "linux-modules-extra-$(uname -r)" \
-               || DEBIAN_FRONTEND=noninteractive sudo apt-get install -yq linux-modules-extra-azure \
-               || true
-             sudo modprobe erofs f2fs || true
+          if [ -z "$(printf '%s' "$KEY_PEM" | tr -d '[:space:]')" ]; then
+            echo "::error ::PLATFORM_KEY_PEM secret is not set"
+            exit 1
+          fi
+          if printf '%s' "$KEY_PEM" | grep -q "BEGIN CERTIFICATE"; then
+            printf '%s\n' "$KEY_PEM" > security/unica_platform.x509.pem
+          else
+            printf '%s' "$KEY_PEM" | tr -d '[:space:]' | base64 -d > security/unica_platform.x509.pem
+          fi
 
-             git submodule sync --recursive
-             git submodule update --init --recursive
-             chmod +x buildenv.sh external/make.sh
-             find scripts external -type f -name "*.sh" -exec chmod +x {} +
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '17'
 
-             mkdir -p security
-             PK8_CLEAN="$(printf '%s' "$KEY_PK8" | tr -d '[:space:]')"
-             if [ -z "$PK8_CLEAN" ]; then
-               echo "::error ::PLATFORM_KEY_PK8 secret is not set"
-               exit 1
-             fi
-             printf '%s' "$PK8_CLEAN" | base64 -d > security/unica_platform.pk8
+      - name: Generate build config
+        run: |
+          source ./buildenv.sh ${{ matrix.target }}
+          {
+            echo "DEBUG=$DEBUG"
+            echo "SRC_DIR=$SRC_DIR"
+            echo "OUT_DIR=$OUT_DIR"
+            echo "ODIN_DIR=$ODIN_DIR"
+            echo "FW_DIR=$FW_DIR"
+            echo "TOOLS_DIR=$TOOLS_DIR"
+            echo "APKTOOL_DIR=$APKTOOL_DIR"
+            echo "WORK_DIR=$WORK_DIR"
+            echo "TMP_DIR=$TMP_DIR"
+          } >> "$GITHUB_ENV"
+          sed -e "/Automatically/d" -e "s/\"//g" "$OUT_DIR/config.sh" >> "$GITHUB_ENV"
+          echo "$TOOLS_DIR/bin" >> "$GITHUB_PATH"
 
-             if [ -z "$(printf '%s' "$KEY_PEM" | tr -d '[:space:]')" ]; then
-               echo "::error ::PLATFORM_KEY_PEM secret is not set"
-               exit 1
-             fi
-             if printf '%s' "$KEY_PEM" | grep -q "BEGIN CERTIFICATE"; then
-               printf '%s\n' "$KEY_PEM" > security/unica_platform.x509.pem
-             else
-               printf '%s' "$KEY_PEM" | tr -d '[:space:]' | base64 -d > security/unica_platform.x509.pem
-             fi
+      - name: Build dependencies
+        run: ./scripts/build_dependencies.sh
 
-         - name: Set up JDK 17
-           uses: actions/setup-java@v6
-           with:
-             distribution: 'temurin'
-             java-version: '17'
+      - name: Download stock firmwares
+        uses: nick-fields/retry@v4
+        with:
+          timeout_minutes: 60
+          max_attempts: 3
+          retry_on: error
+          command: ./scripts/download_fw.sh
 
-         - name: Generate build config
-           run: |
-             source ./buildenv.sh ${{ matrix.target }}
-             {
-               echo "DEBUG=$DEBUG"
-               echo "SRC_DIR=$SRC_DIR"
-               echo "OUT_DIR=$OUT_DIR"
-               echo "ODIN_DIR=$ODIN_DIR"
-               echo "FW_DIR=$FW_DIR"
-               echo "TOOLS_DIR=$TOOLS_DIR"
-               echo "APKTOOL_DIR=$APKTOOL_DIR"
-               echo "WORK_DIR=$WORK_DIR"
-               echo "TMP_DIR=$TMP_DIR"
-             } >> "$GITHUB_ENV"
-             sed -e "/Automatically/d" -e "s/\"//g" "$OUT_DIR/config.sh" >> "$GITHUB_ENV"
-             echo "$TOOLS_DIR/bin" >> "$GITHUB_PATH"
+      - name: Extract stock firmwares
+        run: ./scripts/extract_fw.sh
 
-         - name: Build dependencies
-           run: ./scripts/build_dependencies.sh
+      - name: Build ROM
+        run: ./scripts/make_rom.sh
 
-         - name: Download stock firmwares
-           uses: nick-fields/retry@v4
-           with:
-             timeout_minutes: 60
-             max_attempts: 3
-             retry_on: error
-             command: ./scripts/download_fw.sh
-
-         - name: Extract stock firmwares
-           run: ./scripts/extract_fw.sh
-
-         - name: Build ROM
-           run: ./scripts/make_rom.sh
-
-         - name: Upload ROM to GoFile
-           if: success()
-           env:
-             GOFILE_TOKEN: ${{ secrets.GOFILE_TOKEN }}
-           run: |
-             ZIP_FILE=$(find "$OUT_DIR" -maxdepth 1 -name "*.zip" -not -name "*target_files*" | head -n 1)
-             if [ -z "$ZIP_FILE" ]; then
-               echo "::warning ::No .zip file found in $OUT_DIR"
-               exit 0
-             fi
-             SERVER=$(curl -fsSL [https://api.gofile.io/servers](https://api.gofile.io/servers) | jq -r '.data.servers[0].name // "upload"')
-             if [ -n "$GOFILE_TOKEN" ]; then
-               RESP=$(curl -fL --retry 3 --retry-delay 5 -H "Authorization: Bearer $GOFILE_TOKEN" -F "file=@$ZIP_FILE" "https://${SERVER}.gofile.io/contents/uploadfile")
-             else
-               RESP=$(curl -fL --retry 3 --retry-delay 5 -F "file=@$ZIP_FILE" "https://${SERVER}.gofile.io/contents/uploadfile")
-             fi
-             echo "$RESP"
-             LINK=$(printf '%s' "$RESP" | jq -r '.data.downloadPage // empty')
-             if [ -z "$LINK" ]; then
-               echo "::error ::GoFile upload failed: $RESP"
-               exit 1
-             fi
-             echo "### ROM Download (${{ matrix.target }})" >> "$GITHUB_STEP_SUMMARY"
-             echo "- File: \`$(basename "$ZIP_FILE")\`" >> "$GITHUB_STEP_SUMMARY"
-             echo "- GoFile: $LINK" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload ROM to GoFile
+        if: success()
+        env:
+          GOFILE_TOKEN: ${{ secrets.GOFILE_TOKEN }}
+        run: |
+          ZIP_FILE=$(find "$OUT_DIR" -maxdepth 1 -name "*.zip" -not -name "*target_files*" | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "::warning ::No .zip file found in $OUT_DIR"
+            exit 0
+          fi
+          SERVER=$(curl -fsSL https://api.gofile.io/servers | jq -r '.data.servers[0].name // "upload"')
+          if [ -n "$GOFILE_TOKEN" ]; then
+            RESP=$(curl -fL --retry 3 --retry-delay 5 -H "Authorization: Bearer $GOFILE_TOKEN" -F "file=@$ZIP_FILE" "https://${SERVER}.gofile.io/contents/uploadfile")
+          else
+            RESP=$(curl -fL --retry 3 --retry-delay 5 -F "file=@$ZIP_FILE" "https://${SERVER}.gofile.io/contents/uploadfile")
+          fi
+          echo "$RESP"
+          LINK=$(printf '%s' "$RESP" | jq -r '.data.downloadPage // empty')
+          if [ -z "$LINK" ]; then
+            echo "::error ::GoFile upload failed: $RESP"
+            exit 1
+          fi
+          echo "### ROM Download (${{ matrix.target }})" >> "$GITHUB_STEP_SUMMARY"
+          echo "- File: \`$(basename "$ZIP_FILE")\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- GoFile: $LINK" >> "$GITHUB_STEP_SUMMARY"
